@@ -1,0 +1,70 @@
+name: fixpick
+description: Pick a security upgrade that stays fixed, for PyPI and npm dependencies
+author: Ahmad Bin Tahir
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  paths:
+    description: Lockfiles, requirements files or folders, one per line. Default is the repository root.
+    default: ""
+  format:
+    description: text, json or markdown
+    default: text
+  output:
+    description: Write the report to this file instead of the log
+    default: ""
+  fail-on:
+    description: Comma-separated statuses that fail the step (any, never, fix-still-affected, fix-revised, no-fix, fix-clean)
+    default: any
+  history:
+    description: Set to "false" to skip the advisory history check
+    default: "true"
+  summary:
+    description: Set to "false" to skip writing a Markdown report to the job summary
+    default: "true"
+  token:
+    description: Token for the api.github.com requests of the history check
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_HISTORY: ${{ inputs.history }}
+        INPUT_SUMMARY: ${{ inputs.summary }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        # On Windows "python3" can be a stub that only opens the Store, so run it to be sure.
+        python=python3
+        "$python" -c "" 2>/dev/null || python=python
+        lib="$RUNNER_TEMP/fixpick"
+        "$python" -m pip install --quiet --disable-pip-version-check --target "$lib" --upgrade "$ACTION_PATH"
+        paths=()
+        while IFS= read -r path; do
+          path="${path%$'\r'}"
+          if [ -n "$path" ]; then paths+=("$path"); fi
+        done <<< "$INPUT_PATHS"
+        common=()
+        if [ "$INPUT_HISTORY" = "false" ]; then common+=(--no-history); fi
+        # ${a[@]+"${a[@]}"} expands an empty array safely under set -u on bash 3.2 (macOS).
+        # Added to sys.path in code: PYTHONPATH and -m would also import from the checkout.
+        run='import sys; sys.path.insert(0, sys.argv.pop(1)); from fixpick.cli import main; sys.exit(main())'
+        status=0
+        out=()
+        if [ -n "$INPUT_OUTPUT" ]; then out=(--output "$INPUT_OUTPUT"); fi
+        "$python" -I -c "$run" "$lib" --format "$INPUT_FORMAT" --fail-on "$INPUT_FAIL_ON" \
+          ${common[@]+"${common[@]}"} ${out[@]+"${out[@]}"} -- ${paths[@]+"${paths[@]}"} || status=$?
+        if [ "$INPUT_SUMMARY" = "true" ] && [ "$status" -ne 2 ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          "$python" -I -c "$run" "$lib" --format markdown --fail-on never \
+            --no-history -- ${paths[@]+"${paths[@]}"} >> "$GITHUB_STEP_SUMMARY" || true
+        fi
+        exit "$status"
