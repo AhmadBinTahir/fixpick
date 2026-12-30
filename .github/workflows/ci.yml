@@ -67,4 +67,6 @@ jobs:
       - shell: bash
         env:
           OUTCOME: ${{ steps.affected.outcome }}
-        run: test "$OUTCOME" = failure && grep -q '"name": "jinja2"' fixpick.json
+        run: |
+          test "$OUTCOME" = failure
+          grep -q '"name": "jinja2"' fixpick.json
